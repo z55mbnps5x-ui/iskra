@@ -48,3 +48,7 @@
 - [Lampa NoAds · 17 ноября 2026](https://github.com/myratmyradov1997/lampa-noads/tree/04c9651e63ab30d178b3731b116d45ad740310a7) — фильтрация прероллов, баннеров и VAST в событии создания плеера.
 
 В ISKRA добавлена проверка хоста CUB и пользовательских зеркал. Плейлист и флаг continue_play сохраняются. Для сравнения изучена [реализация lampa-tv от 10 декабря](https://github.com/aawersom/lampa-tv/tree/60f6940b50ca56ba5a9d03ca2878298b69d15924). Перенаправление трафика на локальный порт из неё не применяется.
+
+## Friendly Errors
+
+Встроенная обработка ошибок адаптирована из [Lampa Toolkit](https://github.com/anteaterantibus-tech/Lampa-toolkit/blob/main/friendly-errors.js). Текст лицензии MIT сохранён в [исходнике ISKRA](../scripts/friendly-errors.js) и в публикуемом файле. Обработчик работает локально при показе уведомления или описания ошибки.

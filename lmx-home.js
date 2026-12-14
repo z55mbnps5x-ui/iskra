@@ -45,13 +45,13 @@
         return 'https://images.justwatch.com/'+entry.image.replace(/\/(?!.*\/)/,'/s'+size+'/')+'.jpg';
     }
     function asCard(entry,index) {
-        const tv=index%2===1;
+        const tv=index%2===1,cover=imageUrl(entry,640);
         const c = {id:entry.id, media_type:tv?'tv':'movie', source:'tmdb', title:entry.title,
             vote_average:entry.score, lmx4k:true, lmxRank:entry.rank, lmxMinutes:entry.minutes,imdb_rating:entry.imdb||0,
             lmxFresh:!!entry.added&&Date.now()-Date.parse(entry.added)<7*86400000,
             lmxGenres:entry.genres.map(k=>genresRu[k]).filter(Boolean),
             genre_ids:entry.genres.map(k=>genreMap[k]).filter(Boolean),
-            cover:imageUrl(entry,640), poster:imageUrl(entry,640), background_image:imageUrl(entry,innerWidth>1440?1440:960),
+            cover, poster:cover, background_image:imageUrl(entry,innerWidth>1440?1440:960),
             params:{style:{name:'wide'}}};
         if(tv) {
             c.name=entry.title;
@@ -175,9 +175,9 @@
             last.episode_number>=latest.episode_count && latest.episode_count>0 && last.air_date<=new Date().toISOString().slice(0,10));
         return {ended,complete,time:Date.now()};
     }
-    function showMatches(entry){
+    function showMatches(entry,mode){
         const state=showCache[entry.id];
-        return seriesMode()==='all'||!!(state && Date.now()-state.time<day*(state.ended?30:2) && state[seriesMode()]);
+        return mode==='all'||!!(state && Date.now()-state.time<day*(state.ended?30:2) && state[mode]);
     }
     let queue=[],running=0;
     function pump(){
@@ -253,42 +253,57 @@
         }).catch(()=>{checking=null;});
         return checking;
     }
+    // Index the snapshot once. Monthly entries take precedence over the same title in the three-year row.
+    let indexedPool,byTitle;
+    function catalogIndex(){
+        if(indexedPool!==pool){
+            byTitle=new Map();
+            pool.rows.forEach((row,i)=>row.forEach(c=>{
+                const key=keyOf(i,c);
+                if(!byTitle.has(key)&&valid(c,i))byTitle.set(key,c);
+            }));
+            indexedPool=pool;
+        }
+        return byTitle;
+    }
     function preferences(){
         const blocked=new Set(list('ignored').map(e=>e.key));
-        favorites('viewed').concat(favorites('thrown')).forEach(c=>blocked.add(id(c)));
-        const marks=timelineIndex(),likes=new Set(favorites('like').concat(favorites('book')).map(id));
-        const recentHistory=favorites('history').slice(0,80);
         const seen=new Set(favorites('viewed').map(id));
+        seen.forEach(key=>blocked.add(key));
+        favorites('thrown').forEach(c=>blocked.add(id(c)));
+        const books=favorites('book'),history=favorites('history');
+        const marks=timelineIndex(),likes=new Set(favorites('like').concat(books).map(id));
+        const recentHistory=history.slice(0,80);
         recentHistory.forEach(c=>{
             const link=Lampa.Timeline && Lampa.Timeline.link && Lampa.Timeline.link(c,1,1);
             const mark=marks.get(link?link.card:(isShow(c)?'tv_':'movie_')+c.id);
             if(mark && mark.percent>=95 && !isShow(c)){blocked.add(id(c));seen.add(id(c));}
         });
         const stopped=new Set(list('early').filter(x=>Date.now()-x.time<30*day).map(x=>x.key));
-        const started=new Set(favorites('history').map(id));
-        const saved=new Set(favorites('book').slice().reverse().filter(c=>!started.has(id(c))).slice(0,30).map(id));
+        const started=new Set(history.map(id));
+        const saved=new Set(books.slice().reverse().filter(c=>!started.has(id(c))).slice(0,30).map(id));
 
         const first=new Map(list('sequels'));
         const taste=new Map(), people=new Map(), loved=new Map();
         recentHistory.forEach((c,n)=>{if(!stopped.has(id(c)))loved.set(id(c),1/(1+n/12));});
         likes.forEach(k=>loved.set(k,1));
         const add=(map,key,n)=>map.set(key,Math.min(1,(map.get(key)||0)+n));
-        const used=new Set();
-        if(pool)pool.rows.forEach((row,i)=>row.forEach(c=>{
+        const lookup=pool&&catalogIndex();
+        loved.forEach((w,key)=>{
+            const c=lookup&&lookup.get(key);
             if(!c)return;
-            const key=keyOf(i,c),w=loved.get(key);
-            if(!w||used.has(key))return;
-            used.add(key);
             c.genres.forEach(g=>add(taste,g,w));
             (c.actors||c.people||[]).concat(c.directors||[]).forEach(n=>add(people,n,w));
-        }));
+        });
         recentHistory.forEach(c=>{
-            if(used.has(id(c))||!loved.has(id(c)))return;
-            for(const g in genreMap)if(genres(c).includes(genreMap[g]))add(taste,g,loved.get(id(c)));
+            const key=id(c);
+            if((lookup&&lookup.has(key))||!loved.has(key))return;
+            const ids=genres(c);
+            for(const g in genreMap)if(ids.includes(genreMap[g]))add(taste,g,loved.get(key));
         });
         const hour=new Date().getHours();
         const now=hour>=22||hour<6?['trl','hrr','crm']:hour<17?['fml','cmy','ani']:['drm','act','scf'];
-        return {blocked,taste,people,stopped,saved,seen,first,now,omit:list('genres'),countries:list('countries'),score:scoreMin()};
+        return {blocked,taste,people,stopped,saved,started,seen,first,now,series:seriesMode(),omit:list('genres'),countries:list('countries'),score:scoreMin()};
     }
     function match(e,p){return ranking.weight(e,p);}
     function learnSeries(parts){
@@ -304,7 +319,7 @@
             if (!valid(e,i) || seen.has(e.id) || e.score<p.score || !(e.votes>=100) ||
                 p.blocked.has(keyOf(i,e)) || (!(i%2)&&p.first.has(e.id)&&!p.seen.has(p.first.get(e.id))) || e.genres.some(g=>p.omit.includes(g)) ||
                 (p.countries.length && (!Array.isArray(e.countries)||!e.countries.length||e.countries.some(k=>p.countries.includes(k)))) ||
-                (i%2 && !showMatches(e)))return false;
+                (i%2 && !showMatches(e,p.series)))return false;
             seen.add(e.id);
             return true;
         });
@@ -316,7 +331,12 @@
         const recent=list('recent_v2_'+(i%2)).filter(pair=>Array.isArray(pair)&&pair[1]>now-7*day);
         const avoid=new Map(recent);
         const choices=candidates(i,p).filter(c=>!occupied.has(c.id));
-        const batch=ranking.draw(choices,i,avoid,p,pool.rows[i^2].filter(c=>occupied.has(c.id)));
+        const index=catalogIndex(),neighbors=[];
+        occupied.forEach(n=>{
+            const entry=index.get(keyOf(i,{id:n}));
+            if(entry)neighbors.push(entry);
+        });
+        const batch=ranking.draw(choices,i,avoid,p,neighbors);
         if(batch.length) {
             batch.forEach(c=>{avoid.delete(c.id);avoid.set(c.id,now);});
             remember(storage,Array.from(avoid.entries()).slice(-1100));
@@ -417,7 +437,8 @@
             };
             if(seriesMode()==='all')return display();
             const check=checkShows();
-            if(pool.rows[1].some(showMatches)&&pool.rows[3].some(showMatches))return display();
+            const mode=seriesMode(),matches=e=>showMatches(e,mode);
+            if(pool.rows[1].some(matches)&&pool.rows[3].some(matches))return display();
             Promise.race([check,new Promise(resolve=>setTimeout(resolve,3500))]).then(display);
         };
         updatePool();
@@ -433,10 +454,16 @@
         Lampa.Select.show({title,items,onSelect:item=>{ Lampa.Controller.toggle(prev); select(item); },
             onBack:()=>Lampa.Controller.toggle(prev)});
     }
-    function suggestions(movieOnly,genres,limit,mode) {
+    function keepBest(list,entry,i,score,count){
+        if(list.length===count&&list[count-1].score>=score)return;
+        let pos=list.length;
+        while(pos>0&&list[pos-1].score<score)pos--;
+        list.splice(pos,0,{entry,i,score});
+        if(list.length>count)list.pop();
+    }
+    function suggestions(movieOnly,genres,limit,mode,count=12) {
         if (!pool||child()) return [];
-        const ids=new Set(favorites('viewed').concat(favorites('history'),favorites('thrown')).map(id));
-        const list=[],prefs=preferences();
+        const list=[],prefs=preferences(),ids=prefs.started;
         for(let i=0;i<4;i++){
             if(mode==='binge' && !(i%2))continue;
             if(movieOnly && i%2)continue;
@@ -444,12 +471,13 @@
                 if(mode==='best' && entry.score<8)return;
                 if(genres && !entry.genres.some(g=>genres.includes(g)))return;
                 if(limit && !(entry.minutes>0 && entry.minutes<=limit))return;
-                const c=asCard(entry,i);
-                if(ids.has(id(c)))return;
-                ids.add(id(c));list.push({card:c,weight:Math.random()+(mode==='taste'?match(entry,prefs)*2:0)});
+                const key=keyOf(i,entry);
+                if(ids.has(key))return;
+                ids.add(key);
+                keepBest(list,entry,i,Math.random()+(mode==='taste'?match(entry,prefs)*2:0),count);
             });
         }
-        return list.sort((a,b)=>b.weight-a.weight).map(x=>x.card);
+        return list.map(x=>asCard(x.entry,x.i));
     }
     function browse() {
         choose('Что посмотреть сегодня?',[
@@ -460,13 +488,13 @@
             {title:'Только шедевры · 8+',mode:'best'},{title:'На мой вкус',mode:'taste'},{title:'Любой жанр'}
         ],mood=>choose('Сколько есть времени?',[
             {title:'До 45 минут',n:45},{title:'До полутора часов',n:90},{title:'До двух часов',n:120},{title:'Без ограничений'}
-        ],time=>choose('Сегодня · 4K от '+scoreMin(),suggestions(false,mood.genres,time.n,mood.mode).slice(0,12).map(card=>({
+        ],time=>choose('Сегодня · 4K от '+scoreMin(),suggestions(false,mood.genres,time.n,mood.mode).map(card=>({
             card,title:$('<span>').text(card.title).html(),subtitle:(card.name?'Сериал · серия':'Фильм')+
                 (card.lmxMinutes?' · '+card.lmxMinutes+' мин':'')+' · TMDB '+card.vote_average.toFixed(1)
         })),item=>Lampa.Router.call('full',item.card))));
     }
     function randomMovie(surprise){
-        const one=suggestions(!surprise,null,null,surprise?'taste':'random')[0];
+        const one=suggestions(!surprise,null,null,surprise?'taste':'random',1)[0];
         if(one)Lampa.Router.call('full',one);
         else Lampa.Noty.show('Новых фильмов пока нет');
     }
@@ -484,10 +512,12 @@
             if(seen.has(e.id))return;
             seen.add(e.id);
             const score=ranking.similar(e,anchor);
-            if(score>0)items.push({title:safeText(e.title),subtitle:'4K · TMDB '+e.score+' · '+e.date.slice(0,4),
-                score:score+e.score/10,card:asCard(e,n)});
+            if(score>0)keepBest(items,e,n,score+e.score/10,12);
         }));
-        choose('Похожие · 4K',items.sort((a,b)=>b.score-a.score).slice(0,12),o=>Lampa.Router.call('full',clone(o.card)));
+        choose('Похожие · 4K',items.map(({entry:e,i})=>({
+            title:safeText(e.title),subtitle:'4K · TMDB '+e.score.toFixed(1)+' · '+e.date.slice(0,4),
+            card:asCard(e,i)
+        })),o=>Lampa.Router.call('full',clone(o.card)));
     }
     function shortcuts(item,card,line,rows,i){
         if(!Array.isArray(item.menu_list))return;
@@ -630,7 +660,7 @@
         const plugins=(Lampa.Plugins && Lampa.Plugins.get ? Lampa.Plugins.get() : []).filter(v=>v.status);
         const failures=window.__lmxFaults||[];
         const overlap=plugins.filter(v=>/\/(iskra(?:-lite|-ui|-catalog|-tools)?|lmx-(all|plus|ui|catalog|tools)|interface|proxymx|movie-card|cuboff|trash-filter|autoskip|fav-sort)\.js(?:[?#]|$)/i.test(v.url));
-        const stats=[{title:'Lampa '+Lampa.Manifest.app_version+' · ISKRA 1.4.0'},
+        const stats=[{title:'Lampa '+Lampa.Manifest.app_version+' · ISKRA 1.4.1'},
             {title:'Каталог 4K · '+(pool?pool.date:'нет данных')},
             {title:overlap.length>1?'Возможное дублирование модулей':'Повторных копий по имени не найдено',
                 subtitle:overlap.map(v=>v.url.split(/[?#]/)[0].split('/').pop().replace(/[^a-z.-]/gi,'')).join(', ')},
@@ -718,9 +748,12 @@
             background:linear-gradient(0deg,#080e18,transparent 58%),linear-gradient(90deg,rgba(6,11,19,.97),rgba(6,11,19,.84) 45%,transparent 86%);
         }
         .iskra-facts {font-size:2.26vh;line-height:1.28;margin-top:.85vh;max-width:65vw;
-            color:#e4e6ed;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+            color:#e4e6ed;white-space:pre-line;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
         .applecation .iskra-facts {margin-bottom:1vh;max-width:55vw}
         .iskra-facts:empty {display:none}
+        .iskra-facts::first-line {color:#fff}
+        .lmx-home .empty__descr.iskra-error {line-height:1.45;max-width:37em;margin-inline:auto}
+        .lmx-home .new-interface-info__details {font-variant-numeric:tabular-nums}
         .iskra-full .head:not(:has(.focus)) .head__actions {opacity:0;transition:opacity .15s}
         .iskra-full .head:hover .head__actions {opacity:1}
         .lmx-safe .lmx-unseen .full-episode__img img,.lmx-safe .lmx-unseen .season-episode__img img {filter:blur(.85em);opacity:.45}
@@ -728,17 +761,17 @@
         .lmx-safe .lmx-unseen .season-episode__title,.lmx-safe .lmx-unseen .season-episode__info {filter:blur(.36em);opacity:.38}
         .lmx-safe.lmx-lite .lmx-unseen :is(.full-episode__img img,.season-episode__img img,.full-episode__overview,.full-episode__name,.season-episode__title,.season-episode__info){visibility:hidden}
         .lmx-home .lmx-picks .card__view {isolation:isolate}
-        .iskra-new {position:absolute;z-index:3;top:.9em;left:45%;width:.55em;height:.55em;border-radius:50%;background:var(--lmx-accent);box-shadow:0 0 0 .11em #17171c}
-        .lmx-home .lmx-picks .card.focus .card__view {box-shadow:0 0 0 .12em var(--lmx-accent);border-radius:.7em}
+        .iskra-new {position:absolute;z-index:3;top:.95em;left:2.8em;width:.55em;height:.55em;border-radius:50%;background:var(--lmx-accent);box-shadow:0 0 0 .11em #17171c}
+        .lmx-home .lmx-picks .card.focus .card__view {border-radius:.7em}
         .lmx-picks .card__img {border-radius:.7em}
         .lmx-home .lmx-picks .card.card--wide.focus .card__view::after {z-index:4;pointer-events:none}
-        .lmx-home .lmx-picks .card.card--wide.focus .card__img {clip-path:inset(3.2% round .7em)}
+
         .lmx-picks .lmx-pick-label{border-radius:0 0 .7em .7em}
         .lmx-home .lmx-picks .items-line__head {display:flex;align-items:center}
         .lmx-home .lmx-picks .card--wide .card__promo {display:none}
-        .lmx-picks .items-line__more {display:block;cursor:pointer;color:var(--lmx-accent);margin-left:auto;font-size:.95em}
+        .lmx-picks .items-line__more {display:block;cursor:pointer;color:var(--lmx-accent);margin-left:auto;font-size:1em;padding:.35em .8em;border:1px solid rgba(255,255,255,.25);border-radius:1.5em;background:rgba(9,15,25,.75)}
         .lmx-picks .items-line__more.focus {background:var(--lmx-accent);color:#08171d}
-        .lmx-pick-label {position:absolute;bottom:0;left:0;right:0;padding:2.5em .7em .7em;background:linear-gradient(transparent,rgba(5,9,16,.94));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.94em;font-weight:600;pointer-events:none}
+        .lmx-pick-label {position:absolute;bottom:0;left:0;right:0;padding:2.5em .7em .7em;background:linear-gradient(transparent,rgba(5,9,16,.94));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:1em;font-weight:600;pointer-events:none}
         .lmx-pick-label b {display:inline-block;margin-right:.55em;padding:.1em .3em;background:var(--lmx-accent);color:#101522;border-radius:.28em;font-size:.87em}
         .lmx-progress {position:absolute; left:0; right:0; bottom:0; padding:2em .8em .65em; color:white;
             background:linear-gradient(transparent,rgba(5,9,16,.78) 44%,rgba(5,9,16,.96)); pointer-events:none; z-index:2;
@@ -820,11 +853,25 @@
         const filename = Lampa.Timeline.filename();
         if (cachedTimeline && cachedTimeline.filename === filename) return cachedTimeline.index;
         const times = Lampa.Storage.get(filename, {}) || {};
+        const episodes=new Map();
         Object.keys(times).forEach(hash => {
             const mark = times[hash];
             if (!mark || !mark.card) return;
+            if(mark.season>0&&mark.episode>0){
+                let progress=episodes.get(mark.card);
+                if(!progress)episodes.set(mark.card,progress=new Map());
+                const key=mark.season+':'+mark.episode;
+                const pct=Number(mark.percent)||0;
+                progress.set(key,Math.max(progress.get(key)||0,pct>=95?100:pct));
+            }
             const previous = index.get(mark.card);
             if (!previous || Number(mark.updated || 0) >= Number(previous.updated || 0)) index.set(mark.card, mark);
+        });
+        index.episodes=new Map();
+        episodes.forEach((progress,card)=>{
+            let total=0;
+            progress.forEach(n=>total+=n);
+            index.episodes.set(card,total);
         });
         if (Lampa.Timeline.listener && Lampa.Timeline.listener.follow) cachedTimeline = {filename,index};
         return index;
@@ -973,21 +1020,28 @@
         return info;
     }
     // Shared by the selected title on the home screen and the full card.
+    function voteWord(n){
+        if(n%100>=11&&n%100<=14)return 'голосов';
+        return n%10===1?'голос':n%10>=2&&n%10<=4?'голоса':'голосов';
+    }
     function facts(movie,credits){
         const tv=isShow(movie),extra=[],people=[];
-        const entry=pool&&[tv?1:0,tv?3:2].map(n=>pool.rows[n].find(c=>c.id===movie.id)).find(Boolean);
+        const entry=pool&&catalogIndex().get(id(movie));
         const names=list=>Array.isArray(list)?list.filter(Boolean).map(e=>e.name).filter(Boolean):[];
         const cast=names(credits&&credits.cast);
+        const fallback=movie.credits;
+        if(!cast.length&&fallback)cast.push(...names(fallback.cast).slice(0,3));
         const directors=names(credits&&Array.isArray(credits.crew)&&credits.crew.filter(c=>c.job==='Director'));
-        const director=directors[0]||entry&&entry.directors&&entry.directors[0];
-        if(director)people.push('Реж. '+director);
-        const actors=cast.length?cast:entry&&entry.actors||[];
-        if(actors.length)people.push(actors.slice(0,2).join(', '));
+        const other=!directors.length&&fallback&&Array.isArray(fallback.crew)&&fallback.crew.find(c=>c&&c.job==='Director');
+        const director=directors[0]||other&&other.name||entry&&entry.directors&&entry.directors[0];
+        if(director)people.push('Режиссёр '+director);
+        const actors=(cast.length?cast:entry&&entry.actors||[]).filter(n=>n!==director);
+        if(actors.length)people.push('В ролях '+actors.slice(0,2).join(', '));
         const count=n=>Number(n).toLocaleString('ru-RU');
-        if(movie.vote_count>0)extra.push('Голосов TMDB '+count(movie.vote_count));
-        if(entry&&entry.votes)extra.push('IMDb '+count(entry.votes));
+        if(movie.vote_count>0)extra.push('TMDB · '+count(movie.vote_count)+' '+voteWord(movie.vote_count));
+        if(entry&&entry.votes)extra.push('IMDb · '+count(entry.votes)+' '+voteWord(entry.votes));
         const provider=entry&&entry.providers&&entry.providers[0];
-        if(provider)extra.unshift('4K в США · '+provider);
+        if(provider)extra.unshift('4K в США на '+provider);
         else if(tv&&names(movie.networks).length)extra.unshift(names(movie.networks)[0]);
         if(typeof movie.awards==='string'&&movie.awards!=='N/A')extra.push(movie.awards);
         return [people.join(' · '),extra.join(' · ')].filter(Boolean);
@@ -996,16 +1050,8 @@
         if(!movie.number_of_episodes||!Lampa.Timeline||!Lampa.Timeline.filename)return 0;
         const key=Lampa.Timeline.link&&Lampa.Timeline.link(movie,1,1);
         const target=key?key.card:'tv_'+movie.id;
-        const marks=Lampa.Storage.get(Lampa.Timeline.filename(),{})||{};
-        const watched=new Map();
-        for(const k in marks){
-            const m=marks[k];
-            if(!m||m.card!==target||!(m.season>0&&m.episode>0))continue;
-            const episode=m.season+':'+m.episode;
-            watched.set(episode,Math.max(watched.get(episode)||0,Math.min(100,Number(m.percent)||0)));
-        }
-        let total=0;
-        watched.forEach(n=>total+=n>=95?100:n);
+        const episodes=timelineIndex().episodes;
+        const total=episodes&&episodes.get(target)||0;
         return Math.min(100,Math.round(total/movie.number_of_episodes));
     }
     function extraDetails(movie){
@@ -1065,7 +1111,7 @@
         const details=facts(movie,data.persons||data.credits||movie.credits);
         const desc=wrap.find('.applecation__description-wrapper').first();
         if(desc.length&&details.length){
-            desc.before($('<div class="iskra-facts">').text(details.join(' · ')));
+            desc.before($('<div class="iskra-facts">').text(details.join('\n')));
             desc.find('.applecation__description').css('-webkit-line-clamp',details.length===2?'3':'4');
         }
         const labels=extraDetails(movie);

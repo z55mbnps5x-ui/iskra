@@ -85,6 +85,30 @@ async function run(browser,scenario){
  await page.goto(app)
  await page.waitForFunction(()=>window.appready,null,{timeout:16000})
  await page.waitForTimeout(1700)
+ if(scenario==='errors'){
+    const result=await page.evaluate(async()=>{
+        const noty=Lampa.Noty;
+        noty.show('HTTP 503',{style:'error'});
+        const visible=noty.render().find('.noty__text').text();
+        const empty=new Lampa.Empty({descr:'<html>504 Gateway Timeout</html>'});
+        const el=empty.render().find('.empty__descr');
+        const initial=el.text();
+        el.text('{"status":429,"debug":"private"}');
+        await Promise.resolve();
+        const updated=el.text();
+        const actions=empty.render().find('.empty__footer .selector').length;
+        noty.show('Серия 503');
+        return {visible,initial,updated,actions,normal:noty.render().find('.noty__text').text()};
+    })
+    assert.match(result.visible,/недоступен/)
+    assert.match(result.initial,/не ответил/)
+    assert.match(result.updated,/Слишком много/)
+    assert.equal(result.normal,'Серия 503')
+    assert.ok(result.actions)
+    assert.deepEqual(errors,[])
+    console.log('Friendly Errors in Lampa OK')
+    return
+ }
  if(scenario==='layout'){
     const measure=async (full)=>{
         const logo=full?'.applecation__logo.loaded img':'.new-interface-info__title-logo'
@@ -109,7 +133,7 @@ async function run(browser,scenario){
         assert.match(layout.info,/До \d\d:\d\d/)
         assert.match(layout.info,/Сцена после титров/)
         assert.match(layout.ratings,/8.3/)
-        if(!full)assert.match(await page.locator('.iskra-facts').first().textContent(),/Алексей Орлов/)
+        assert.match(await page.locator(full?'.applecation .iskra-facts':'.new-interface-info .iskra-facts').first().textContent(),/Алексей Орлов/)
     }
     await measure(false)
     await page.keyboard.press('Enter')

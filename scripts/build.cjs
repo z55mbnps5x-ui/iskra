@@ -68,7 +68,7 @@ function controlPanel(modules, friday) {
         })
         lmxSection({component,name:'Модули'})
         Lampa.SettingsApi.addParam({
-            component:'lmx',param:{name:'lmx_version',type:'title'},field:{name:'ISKRA 1.4.0'}
+            component:'lmx',param:{name:'lmx_version',type:'title'},field:{name:'ISKRA 1.4.1'}
         })
         for(const section of ['player','advanced']){
         if(section==='player'&&!modules.track_remember)continue
@@ -92,7 +92,7 @@ function controlPanel(modules, friday) {
         }
         Lampa.SettingsApi.addParam({
             component: component, param: {name: 'lmx_note', type: 'title'},
-            field: {name: 'ISKRA 1.4.0 · Изменения вступят в силу после перезапуска Lampa'}
+            field: {name: 'ISKRA 1.4.1 · Изменения вступят в силу после перезапуска Lampa'}
         })
         Object.keys(modules).forEach(function (name) {
             if (name === 'proxymx') friday(component)
@@ -102,7 +102,7 @@ function controlPanel(modules, friday) {
                 param: {name: key, type: 'trigger', default: true},
                 field: {name: modules[name][0], description: (window.__lmxFaults.includes(name)?'Ошибка запуска. Выключите и включите модуль для повтора. ':'')+modules[name][1]},
                 onChange: function (value) {
-                    try {localStorage.removeItem('iskra_140_fail_'+name)}catch(e){}
+                    try {localStorage.removeItem('iskra_141_fail_'+name)}catch(e){}
                     Lampa.Storage.set(key, value === true || value === 'true' || value === 1)
                 }
             })
@@ -113,7 +113,7 @@ function controlPanel(modules, friday) {
 }
 
 function safeModule(name,boot) {
-    const key='iskra_140_fail_'+name
+    const key='iskra_141_fail_'+name
     let failures=0
     try { failures=Number(localStorage.getItem(key))||0 } catch(e){}
     if (failures>=2) {
@@ -148,6 +148,8 @@ function build(file, modules, panel = false) {
         modules.forEach(name => { active[name] = options[name] || extraOptions[name] })
         chunks.push("if(window.__lmxBundle) return; window.__lmxBundle = true; window.__lmxFaults=[];")
         chunks.push(safeModule.toString(),enabled.toString(),lmxSection.toString(),'lmxSection.advanced=[];lmxSection.player=[];')
+        const friendly = fs.readFileSync(path.join(__dirname,'friendly-errors.js'),'utf8')
+        chunks.push("safeModule('friendly-errors',function(){\n"+friendly+"\n});")
         chunks.push('try { (' + controlPanel.toString() + ')(' + JSON.stringify(active) + ', ' + require('./friday.cjs').toString() +
             ") } catch (error) { console.error('[ISKRA] settings', error) }")
     }
@@ -184,7 +186,7 @@ function build(file, modules, panel = false) {
         if(lazy) chunks.push('});')
     }
     chunks.push('})();\n')
-    const result = '// ISKRA — Lampa Plugin 1.4.0\n'+require('terser').minify_sync(chunks.join('\n'),{
+    const result = '// ISKRA — Lampa Plugin 1.4.1\n'+require('terser').minify_sync(chunks.join('\n'),{
         compress:false,mangle:true,format:{comments:/^!/}
     }).code+'\n'
     new vm.Script(result, {filename: file})

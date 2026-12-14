@@ -29,4 +29,5 @@ jobs:
           export LAMPA_CORE="$RUNNER_TEMP/core" LMX_PATH=docs/iskra.js
           LMX_SCENARIO=picks node tests/core.cjs
           LMX_SCENARIO=layout TV_HEIGHT=1080 node tests/core.cjs
+          LMX_SCENARIO=errors node tests/core.cjs
           LMX_SCENARIO=offline node tests/core.cjs

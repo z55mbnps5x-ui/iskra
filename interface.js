@@ -3,7 +3,7 @@
 
     if (typeof Lampa === 'undefined') return;
 
-    const logosById=new Map(),bounds=new Map();
+    const logosById=new Map(),bounds=new Map(),tones=new Map();
     function sample(img,w,h,scale=1){
         const c=document.createElement('canvas');
         c.width=w;c.height=h;
@@ -12,11 +12,17 @@
         return ctx.getImageData(0,0,w,h).data;
     }
     function tone(img,node){
+        if(tones.has(img.src)){
+            node.classList.toggle('iskra-bright',tones.get(img.src));
+            return;
+        }
         node.classList.remove('iskra-bright');
         try{
             const px=sample(img,8,6,2);
             let n=0;
             for(let i=0;i<px.length;i+=4)if(px[i]*.21+px[i+1]*.72+px[i+2]*.07>155)n++;
+            if(tones.size>=32)tones.delete(tones.keys().next().value);
+            tones.set(img.src,n>=12);
             node.classList.toggle('iskra-bright',n>=12);
         }catch(e){} // The fixed gradient still works with a cross-origin backdrop.
     }
@@ -377,6 +383,7 @@
             display:flex;align-items:center;height:15.5vh;width:59vw;
             margin:1.1vh 0 1.35vh;overflow:hidden;
         }
+        .new-interface-info__title.iskra-title-text {height:auto;min-height:8vh;margin:1.55vh 0}
         .new-interface-info__title span {
             font-size:6.25vh;font-weight:700;letter-spacing:-.025em;line-height:1.1;
             display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
@@ -482,7 +489,7 @@
         }
 
         setTitle(text) {
-            this.title.empty().append($('<span>').text(text));
+            this.title.addClass('iskra-title-text').empty().append($('<span>').text(text));
         }
 
         update(data) {
@@ -490,13 +497,13 @@
             if(Lampa.Listener.send)Lampa.Listener.send('lmx_home_ratings',{node:this.details[0]});
             this.current = data;
             this.setTitle(data.title || data.name || '');
-            this.draw(data);
-            this.load(data);
+            if(!this.load(data))this.draw(data);
         }
 
         load(data) {
             clearTimeout(this.timer);
             this.currentUrl = null;
+            this.cancelLogo();
             this.network.clear();
             const source = data.source || 'tmdb';
             if (!data.id || (source !== 'tmdb' && source !== 'cub')) return;
@@ -505,21 +512,32 @@
             if (type !== 'movie' && type !== 'tv') return;
             const language = Lampa.Storage.get('language') || 'en';
             const shortLang = language.split('-')[0];
-            const url = Lampa.TMDB.api(`${type}/${data.id}?api_key=${Lampa.TMDB.key()}&append_to_response=content_ratings,release_dates,images,keywords,credits&include_image_language=ru,${shortLang},en,null&language=${language}`);
+            const langs = Array.from(new Set(['ru',shortLang,'en','null'])).join(',');
+            const url = Lampa.TMDB.api(`${type}/${data.id}?api_key=${Lampa.TMDB.key()}&append_to_response=content_ratings,release_dates,images,keywords,credits&include_image_language=${langs}&language=${language}`);
             this.currentUrl = url;
             if (this.loaded.has(url)) {
-                this.draw(this.loaded.get(url));
-                return;
+                const cached=this.loaded.get(url);
+                this.loaded.delete(url);
+                this.loaded.set(url,cached);
+                this.draw(cached);
+                return true;
             }
             this.timer = setTimeout(() => {
                 this.network.timeout(5000);
                 this.network.silent(url, (movie) => {
                     if (!movie || !this.html || this.currentUrl !== url) return;
                     const limit=8;
-                    if(movie.credits)movie.credits={cast:(movie.credits.cast||[]).slice(0,3),
-                        crew:(movie.credits.crew||[]).filter(p=>p.job==='Director').slice(0,2)};
+                    movie=Object.assign({},movie);
+                    if(movie.credits){
+                        const {cast,crew}=movie.credits;
+                        movie.credits={cast:Array.isArray(cast)?cast.slice(0,3):[],
+                            crew:Array.isArray(crew)?crew.filter(p=>p&&p.job==='Director').slice(0,2):[]};
+                    }
                     // The title panel only needs logos. Drop the potentially large artwork lists.
-                    if(movie.images)movie=Object.assign({},movie,{images:{logos:movie.images.logos}});
+                    if(movie.images)movie.images={logos:movie.images.logos};
+                    if(Array.isArray(movie.seasons))movie.seasons=movie.seasons.map(s=>s&&({
+                        episode_count:s.episode_count,season_number:s.season_number
+                    }));
                     while (this.loaded.size >= limit) this.loaded.delete(this.loaded.keys().next().value);
                     this.loaded.set(url, movie);
                     this.draw(movie);
@@ -580,9 +598,9 @@
             if(tv&&n>0)timing.push(n+' '+(n%100>=11&&n%100<=14?'сезонов':n%10===1?'сезон':n%10>=2&&n%10<=4?'сезона':'сезонов'));
             this.timing.text(timing.join(' · '));
             if(info.extra.length)this.timing.append($('<strong>').text((timing.length?' · ':'')+info.extra.join(' · ')));
-            this.facts.text((info.facts||[]).join(' · '));
+            this.facts.text((info.facts||[]).join('\n'));
             this.description.text(movie.overview||card.overview||'');
-            this.description.css('-webkit-line-clamp',(info.facts||[]).length===2?'2':this.facts.text()?'3':'4');
+            this.description.css('-webkit-line-clamp',info.facts&&info.facts.length?'3':'4');
             if(movie===card)return;
 
             // Логотип TMDB вместо текста, если доступен
@@ -594,7 +612,7 @@
             const path = logo && logo.file_path || movie.logo_path;
             if (!path) return;
             const url = this.currentUrl;
-            const image = new Image();
+            const image = this.pendingLogo = new Image();
             image.className = 'new-interface-info__title-logo';
             image.decoding='async';
             image.alt = movie.title || movie.name || '';
@@ -602,11 +620,19 @@
             if(logosById.size>63)logosById.delete(logosById.keys().next().value);
             logosById.set(key,path);
             loadArt(image,Lampa.Api.img(path,innerWidth>=1920?'w780':'w500'),Lampa.Api.img(path,'w500'),()=>{
-                if (this.html && this.currentUrl === url) titleNode.empty().append(image);
+                if (this.html && this.currentUrl === url) titleNode.removeClass('iskra-title-text').empty().append(image);
             },()=>logosById.delete(key),true);
         }
 
+        cancelLogo() {
+            if(this.pendingLogo){
+                this.pendingLogo.onload=this.pendingLogo.onerror=null;
+                this.pendingLogo=null;
+            }
+        }
+
         empty() {
+            this.cancelLogo();
             clearTimeout(this.timer);
             if(this.html&&Lampa.Listener.send)Lampa.Listener.send('lmx_home_ratings',{node:this.details[0]});
             this.current = this.currentUrl = null;

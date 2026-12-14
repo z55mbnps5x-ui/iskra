@@ -32,7 +32,7 @@ for(const name of ['README.md','docs/index.html']){
 {
     const file='iskra.js'
     const js=fs.readFileSync('docs/'+file,'utf8')
-    assert.ok(js.startsWith('// ISKRA — Lampa Plugin 1.4.0'))
+    assert.ok(js.startsWith('// ISKRA — Lampa Plugin 1.4.1'))
     assert.ok(!js.includes('z55mbnps5x-ui/lmx-plus'))
     assert.equal(js,fs.readFileSync('dist/'+file,'utf8'))
 }

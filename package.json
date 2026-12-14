@@ -1,1 +1,1 @@
-{"name":"iskra-lampa","version":"1.4.0","private":true,"scripts":{"build":"node scripts/build.cjs --publish-files","test":"node tests/smoke.cjs && node tests/features.cjs"},"devDependencies":{"jquery":"3.7.1","playwright":"1.66.0","terser":"5.51.4"}}
+{"name":"iskra-lampa","version":"1.4.1","private":true,"scripts":{"build":"node scripts/build.cjs --publish-files","test":"node tests/features.cjs && node tests/friendly-errors.cjs && node tests/smoke.cjs"},"devDependencies":{"jquery":"3.7.1","playwright":"1.66.0","terser":"5.51.4"}}

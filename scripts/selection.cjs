@@ -6,7 +6,11 @@ module.exports = function selection(){
             .replace(/\s+(?:(?:part|chapter|часть)\s+)?(?:[2-9]|ii|iii|iv|vi{0,3})$/i,'').trim()
     }
     function weight(e,p){
-        const max=(keys,table)=>Math.max(0,...keys.map(k=>table.get(k)||0))
+        function max(keys,table){
+            let result=0
+            if(table.size)for(const key of keys)result=Math.max(result,table.get(key)||0)
+            return result
+        }
         return .26*max(e.genres,p.taste)+.34*max(e.actors||e.people||[],p.people)+
             .54*max(e.directors||[],p.people)+(e.genres.some(g=>p.now.includes(g))?.15:0)
     }
