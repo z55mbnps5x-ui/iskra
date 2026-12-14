@@ -1,0 +1,32 @@
+name: Check current Lampa
+on:
+  schedule:
+    - cron: '45 3 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upstream:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: |
+          npm ci --no-audit --no-fund --ignore-scripts
+          npx playwright install --with-deps chromium --only-shell
+          git clone --depth=1 https://github.com/yumata/lampa-source.git "$RUNNER_TEMP/core"
+          cd "$RUNNER_TEMP/core"
+          git rev-parse HEAD
+          npm install --ignore-scripts --no-audit --no-fund --legacy-peer-deps
+          printf '\nexports.iskra_test = merge;\n' >> gulpfile.js
+          ./node_modules/.bin/gulp iskra_test
+      - run: |
+          export LAMPA_CORE="$RUNNER_TEMP/core" LMX_PATH=docs/iskra.js
+          LMX_SCENARIO=picks node tests/core.cjs
+          LMX_SCENARIO=layout TV_HEIGHT=1080 node tests/core.cjs
+          LMX_SCENARIO=offline node tests/core.cjs

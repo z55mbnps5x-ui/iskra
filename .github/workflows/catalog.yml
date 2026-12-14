@@ -1,0 +1,31 @@
+name: Refresh public film metadata
+on:
+  schedule:
+    - cron: '27 2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: iskra-catalog
+jobs:
+  refresh:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+
+      - name: Publish only the validated JSON file
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin refs/heads/catalog:refs/remotes/origin/catalog
+          git worktree add --detach "$RUNNER_TEMP/feed" origin/catalog
+          ISKRA_PREVIOUS="$RUNNER_TEMP/feed/picks.json" node scripts/catalog.cjs
+          cp docs/picks.json "$RUNNER_TEMP/feed/picks.json"
+          cd "$RUNNER_TEMP/feed"
+          git add -- picks.json
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Refresh titles $(date -u +%F)"
+          git push origin HEAD:refs/heads/catalog
