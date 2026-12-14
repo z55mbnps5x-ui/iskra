@@ -23,7 +23,14 @@ prefs.stopped.add('tmdb:movie:0')
 assert.ok(!pick().some(c=>c.id===0))
 const avoid=new Map(pick().map(c=>[c.id,1]))
 assert.ok(draw(rows,0,avoid,prefs,[]).every(c=>!avoid.has(c.id)))
-for(const file of ['iskra.js','iskra-lite.js']){
+assert.deepEqual(fs.readdirSync('docs').filter(name=>name.endsWith('.js')),['iskra.js'])
+for(const name of ['README.md','docs/index.html']){
+    const text=fs.readFileSync(name,'utf8')
+    assert.equal(text.split('https://z55mbnps5x-ui.github.io/iskra/iskra.js').length,2)
+    assert.ok(!/Lite|jsdelivr|iskra-lite/i.test(text))
+}
+{
+    const file='iskra.js'
     const js=fs.readFileSync('docs/'+file,'utf8')
     assert.ok(js.startsWith('// ISKRA — Lampa Plugin 1.4.0'))
     assert.ok(!js.includes('z55mbnps5x-ui/lmx-plus'))

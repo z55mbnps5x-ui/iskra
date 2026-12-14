@@ -202,10 +202,7 @@ for (const name of ['cuboff', 'local']) {
     fs.copyFileSync(path.join(root, name + '.js'), path.join(output, 'modules', name + '.js'))
 }
 
-// Publish the same files through GitHub Pages and jsDelivr.
+// Only publish the complete plugin. The other builds exercise modules in isolation.
 if (process.argv.includes('--publish-files')) {
-    const docs = path.join(root, 'docs')
-    fs.mkdirSync(docs, {recursive:true})
-    for (const name of ['iskra-lite.js','iskra.js']) fs.copyFileSync(path.join(output,name),path.join(docs,name))
-    fs.cpSync(path.join(output,'modules'),path.join(docs,'modules'),{recursive:true})
+    fs.copyFileSync(path.join(output,'iskra.js'),path.join(root,'docs','iskra.js'))
 }
