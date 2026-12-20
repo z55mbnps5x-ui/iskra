@@ -20,37 +20,37 @@ async function page(index,y,cursor,compact=false){
     }
 }
 async function build(){
-    const rows=[[],[],[],[]]
-    for(const i of [0,1]){
-        rows[i]=(await page(i)).items
+    const rows=[(await page(0)).items]
+    for(const i of [1,2]){
         const titles=new Map()
-        for(let y=year; y>=year-3;y--){
+        for(let y=year; y>=year-5;y--){
             let cursor
             for(let n=0;n<10;n++){
-                const {items,next}=await page(i+2,y,cursor)
-                for(const c of items)if(c.votes>=100)titles.set(c.id,c)
+                const {items,next}=await page(i,y,cursor)
+                for(const c of items)titles.set(c.id,c)
                 if(!next||next===cursor)break
                 cursor=next
                 await new Promise(resolve=>setTimeout(resolve,300))
             }
             console.log(i,y,titles.size)
         }
-        rows[i+2]=Array.from(titles.values()).sort((a,b)=>b.score-a.score||b.votes-a.votes).slice(0,1000)
+        rows[i]=Array.from(titles.values()).sort((a,b)=>b.score-a.score||b.votes-a.votes).slice(0,1000)
     }
     console.log(today,rows.map(r=>[r.length,r.filter(e=>e.actors.length).length]))
     if(rows.some(r=>r.length<20||r.some(e=>!Number.isFinite(e.score)||!/^\d{4}-\d{2}-\d{2}$/.test(e.date)))) throw Error('Incomplete snapshot, keeping previous data')
     const file=path.resolve(__dirname,'../docs/picks.json')
     const baseline=JSON.parse(fs.readFileSync(process.env.ISKRA_PREVIOUS||file,'utf8'))
     rows.forEach((row,i)=>{
-        const old=new Map(baseline.rows[i].map(c=>[c.id,c]))
-        if(i>=2&&row.length<old.size*.65)throw Error('Incomplete pages, keeping previous data')
+        const previous=baseline.rows[baseline.version===1?[0,2,3][i]:i]
+        const old=new Map(previous.filter(c=>c.votes>=2000).map(c=>[c.id,c]))
+        if(i>0&&row.length<old.size*.65)throw Error('Incomplete pages, keeping previous data')
         for(const c of row){
             const prev=old.get(c.id)
-            if(!prev)c.added=today
-            else if(prev.added&&Date.parse(today)-Date.parse(prev.added)<7*86400000)c.added=prev.added
+            if(!prev && (baseline.version===2 || i===0))c.added=today
+            else if(prev&&prev.added&&Date.parse(today)-Date.parse(prev.added)<7*86400000)c.added=prev.added
         }
     })
-    fs.writeFileSync(file+'.tmp',JSON.stringify({version:1,date:today,country:'US',rows})+'\n')
+    fs.writeFileSync(file+'.tmp',JSON.stringify({version:2,date:today,country:'US',rows})+'\n')
     fs.renameSync(file+'.tmp',file)
 }
 build().catch(e=>{console.error(e);process.exitCode=1})

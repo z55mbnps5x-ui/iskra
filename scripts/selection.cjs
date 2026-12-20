@@ -21,8 +21,8 @@ module.exports = function selection(){
     }
     function draw(all,index,avoid,p,occupied,random=Math.random){
         const items=all.map(c=>{
-            const rank=index<2?1-c.rank/100:(c.score-7)/2+Math.min(1,Math.log10(1+c.votes)/5)*.6
-            const key='tmdb:'+(index%2?'tv:':'movie:')+c.id
+            const rank=index===0?1-c.rank/100:(c.score-7)/2+Math.min(1,Math.log10(1+c.votes)/5)*.6
+            const key='tmdb:'+(index===2?'tv:':'movie:')+c.id
             const match=weight(c,p)
             const penalty=(p.stopped.has(key)?1.2:0)+(c.imdb>0&&c.imdb<6.5?1:0)
             return {c,seen:avoid.get(c.id)||0,family:family(c),

@@ -12,8 +12,8 @@
     let pool = /*ISKRA_CATALOG*/ null;
     const ranking = /*ISKRA_SELECTION*/ null;
     let playing=false;
-    const rowTitles = ['Сейчас смотрят · Фильмы месяца','Сейчас смотрят · Сериалы месяца',
-        'Лучшие фильмы · 3 года','Лучшие сериалы · 3 года'];
+    const rowTitles = ['Фильмы месяца','Лучшие фильмы','Лучшие сериалы'];
+    const TV_ROW=2;
     const genreMap = {act:28,ani:16,cmy:35,crm:80,doc:99,drm:18,fml:10751,fnt:14,hrr:27,hst:36,msc:10402,rma:10749,scf:878,trl:53,war:10752,wsn:37};
     function profile() {
         return (Lampa.Storage.get('account',{}) || {}).profile || {};
@@ -26,7 +26,7 @@
     }
     let bounds;
     function valid(entry,index) {
-        if (!entry || !Number.isFinite(entry.score) || entry.quality !== '4K' || !(entry.score>=7 && entry.score<=10) ||
+        if (!entry || !Number.isSafeInteger(entry.votes) || entry.votes<2000 || !Number.isFinite(entry.score) || entry.quality !== '4K' || !(entry.score>=7 && entry.score<=10) ||
             !Number.isSafeInteger(entry.id) || entry.id<=0 || typeof entry.title!=='string' || /[<>]/.test(entry.title) ||
             !Array.isArray(entry.genres) || !/^(backdrop|poster)\/\d+\/[\w-]+$/.test(entry.image) ||
             !/^\d{4}-\d{2}-\d{2}$/.test(entry.date)) return false;
@@ -34,20 +34,20 @@
         if(!bounds||bounds.n!==n){
             const today=new Date();
             bounds={n,end:today.toISOString().slice(0,10)};
-            today.setUTCFullYear(today.getUTCFullYear()-3);
+            today.setUTCFullYear(today.getUTCFullYear()-5);
             bounds.start=today.toISOString().slice(0,10);
         }
         if(entry.date>bounds.end)return false;
-        if(index<2)return Number.isInteger(entry.rank)&&entry.rank>0 && entry.rank<=100;
+        if(index===0)return Number.isInteger(entry.rank)&&entry.rank>0 && entry.rank<=100;
         return entry.date>=bounds.start;
     }
     function imageUrl(entry, size) {
         return 'https://images.justwatch.com/'+entry.image.replace(/\/(?!.*\/)/,'/s'+size+'/')+'.jpg';
     }
     function asCard(entry,index) {
-        const tv=index%2===1,cover=imageUrl(entry,640);
+        const tv=index===TV_ROW,cover=imageUrl(entry,640);
         const c = {id:entry.id, media_type:tv?'tv':'movie', source:'tmdb', title:entry.title,
-            vote_average:entry.score, lmx4k:true, lmxRank:entry.rank, lmxMinutes:entry.minutes,imdb_rating:entry.imdb||0,
+            vote_average:entry.score, lmx4k:true, lmxVotes:entry.votes, lmxRank:entry.rank, lmxMinutes:entry.minutes,imdb_rating:entry.imdb||0,
             lmxFresh:!!entry.added&&Date.now()-Date.parse(entry.added)<7*86400000,
             lmxGenres:entry.genres.map(k=>genresRu[k]).filter(Boolean),
             genre_ids:entry.genres.map(k=>genreMap[k]).filter(Boolean),
@@ -79,8 +79,8 @@
         return fetchData(url,{headers,method:'POST',body:post});
     }
     function validPool(data){
-        return data && data.version===1 && data.country==='US' && /^\d{4}-\d{2}-\d{2}$/.test(data.date) &&
-            Array.isArray(data.rows) && data.rows.length===4 &&
+        return data && data.version===2 && data.country==='US' && /^\d{4}-\d{2}-\d{2}$/.test(data.date) &&
+            Array.isArray(data.rows) && data.rows.length===rowTitles.length &&
             data.rows.every((row,i)=>Array.isArray(row)&&row.length<=1000&&row.every(e=>e&&typeof e.title==='string'&&
                 ['actors','directors','people','providers','countries'].every(k=>!e[k]||Array.isArray(e[k])&&e[k].every(v=>typeof v==='string')))&&row.filter(e=>valid(e,i)).length>=12);
     }
@@ -104,25 +104,32 @@
         const saved=Lampa.Storage.get('iskra_catalog_v1',null);
         const current=new Date().toISOString().slice(0,10);
         if(validPool(saved) && saved.date<=current && (!pool || saved.date>=pool.date))pool=saved;
-        if(!window.fetch || (saved===pool && pool && pool.date===current)){releaseNews();return;}
+        if(!window.fetch || (saved===pool && pool && pool.date===current && !pool.partial)){releaseNews();return;}
         pending=true;
         const accept=data=>{
             if(!validPool(data)||data.date>current)throw Error('Invalid data');
-            if(!pool || data.date>=pool.date){
+            if(!pool || data.date>pool.date || (data.date===pool.date && (!data.partial || pool.partial))){
                 pool=data;
                 remember('iskra_catalog_v1',data);
             }
         };
         fetchData(catalogUrl).then(accept).catch(()=>fetchData(mirrorUrl).then(accept).catch(()=>{networkErrors++;}))
             .then(()=>{
-                if((pool && pool.date>=current)||child())return;
+                // Give the scheduled refresh time to publish before contacting JustWatch from the TV.
+                if((pool && current===pool.date) || child() || playing)return;
+                if(pool && Date.parse(current)-Date.parse(pool.date)<=day && pool.rows[1].length>100)return;
                 const charts=/*ISKRA_PROVIDER*/ null;
                 if(!charts)return;
                 const provider=charts(current);
                 return requestChart(provider.query()).then(json=>{
-                    if(!json||!json.data)return requestChart(provider.query(null,null,true));
+                    if(!json||!json.data||json.errors)return requestChart(provider.query(null,null,true));
                     return json;
-                }).then(json=>accept(provider.unpack(json)));
+                }).then(json=>{
+                    // A direct query covers only the first page. Prefer the daily file when it arrives.
+                    const data=provider.unpack(json);
+                    data.partial=true;
+                    accept(data);
+                });
             }).catch(()=>{networkErrors++;checked=Date.now()-5*3600000;}).then(()=>{
                 pending=false;
                 releaseNews();
@@ -134,7 +141,7 @@
     const safeText=text=>$('<span>').text(String(text)).html();
     const seriesMode=()=>get('series','all');
     const scoreMin=()=>Math.min(9,Math.max(7,Number(get('score',7))||7));
-    const keyOf=(i,e)=>'tmdb:'+(i%2?'tv:':'movie:')+e.id;
+    const keyOf=(i,e)=>'tmdb:'+(i===TV_ROW?'tv:':'movie:')+e.id;
     function remember(name,values){
         try {Lampa.Storage.set(name,values);} catch(e){ /* Full TV storage must not block opening a title. */ }
     }
@@ -224,18 +231,17 @@
         if(playing)return Promise.resolve();
         if(checking)return checking;
         if(child() || !pool || seriesMode()==='all')return Promise.resolve();
-        const queries=[];
+        const batch=[],threshold=scoreMin();
         const seen=new Set();
-        for(let n=0;n<Math.max(pool.rows[1].length,pool.rows[3].length);n++)for(const i of [1,3]){
-            const e=pool.rows[i][n];
-            if(!e||!valid(e,i)||seen.has(e.id)||e.score<scoreMin())continue;
+        for(const e of pool.rows[TV_ROW]){
+            if(!valid(e,TV_ROW)||seen.has(e.id)||e.score<threshold)continue;
             seen.add(e.id);
             const state=showCache[e.id];
-            if(!state||Date.now()-state.time>(state.ended?30:2)*day)queries.push(e.id);
+            if(!state||Date.now()-state.time>(state.ended?30:2)*day)batch.push(e.id);
+            if(batch.length===16)break;
         }
-        if(!queries.length)return Promise.resolve();
+        if(!batch.length)return Promise.resolve();
 
-        const batch=queries.slice(0,16);
         let failures=0;
         function take(){
             if(playing || !batch.length || failures>=2 || child() || seriesMode()==='all')return;
@@ -253,7 +259,7 @@
         }).catch(()=>{checking=null;});
         return checking;
     }
-    // Index the snapshot once. Monthly entries take precedence over the same title in the three-year row.
+    // Index the snapshot once. Monthly entries take precedence over the same title in the best movies row.
     let indexedPool,byTitle;
     function catalogIndex(){
         if(indexedPool!==pool){
@@ -316,19 +322,20 @@
     function candidates(i,p) {
         const seen=new Set();
         return pool.rows[i].filter(e=>{
-            if (!valid(e,i) || seen.has(e.id) || e.score<p.score || !(e.votes>=100) ||
-                p.blocked.has(keyOf(i,e)) || (!(i%2)&&p.first.has(e.id)&&!p.seen.has(p.first.get(e.id))) || e.genres.some(g=>p.omit.includes(g)) ||
+            if (!valid(e,i) || seen.has(e.id) || e.score<p.score ||
+                p.blocked.has(keyOf(i,e)) || (i!==TV_ROW&&p.first.has(e.id)&&!p.seen.has(p.first.get(e.id))) || e.genres.some(g=>p.omit.includes(g)) ||
                 (p.countries.length && (!Array.isArray(e.countries)||!e.countries.length||e.countries.some(k=>p.countries.includes(k)))) ||
-                (i%2 && !showMatches(e,p.series)))return false;
+                (i===TV_ROW && !showMatches(e,p.series)))return false;
             seen.add(e.id);
             return true;
         });
     }
-    // A single ledger per media type covers both monthly and three-year shelves.
+    // Both movie rows share one viewing history. TV identifiers are independent.
     function drawBatch(i,occupied,p=preferences()) {
-        const storage=personal('recent_v2_'+(i%2));
+        const ledger='recent_v2_'+(i===TV_ROW?1:0);
+        const storage=personal(ledger);
         const now=Date.now();
-        const recent=list('recent_v2_'+(i%2)).filter(pair=>Array.isArray(pair)&&pair[1]>now-7*day);
+        const recent=list(ledger).filter(pair=>Array.isArray(pair)&&pair[1]>now-7*day);
         const avoid=new Map(recent);
         const choices=candidates(i,p).filter(c=>!occupied.has(c.id));
         const index=catalogIndex(),neighbors=[];
@@ -346,9 +353,10 @@
     function refreshRow(line,rows,index) {
         if(!line.items || !line.scroll || !document.body.contains(line.render(true)) || child()) return;
         updatePool();
-        if(index%2)checkShows();
+        if(index===TV_ROW)checkShows();
         const previous=rows[index].results;
-        const taken=new Set(rows[index^2].results.concat(previous).map(c=>c.id));
+        const taken=new Set(previous.map(c=>c.id));
+        if(index!==TV_ROW)rows[1-index].results.forEach(c=>taken.add(c.id));
         const next=drawBatch(index,taken);
         if(!next.length) return Lampa.Noty.show('Новых совпадений по вашим фильтрам пока нет');
         const old=line.items.slice();
@@ -367,7 +375,7 @@
     function homeRows() {
         const rows=[],prefs=preferences();
         rowTitles.forEach((title,i)=>{
-            const used=new Set(i<2?[]:rows[i-2].results.map(c=>c.id));
+            const used=new Set(i===1?rows[0].results.map(c=>c.id):[]);
             rows.push({title,results:drawBatch(i,used,prefs),row_name:'lmx_picks_'+i,lmxPicks:true,total_pages:2,
                 params:{more:{text:'Обновить'},emit:{
                     onlyMore(){refreshRow(this,rows,i);},
@@ -438,7 +446,7 @@
             if(seriesMode()==='all')return display();
             const check=checkShows();
             const mode=seriesMode(),matches=e=>showMatches(e,mode);
-            if(pool.rows[1].some(matches)&&pool.rows[3].some(matches))return display();
+            if(pool.rows[TV_ROW].some(matches))return display();
             Promise.race([check,new Promise(resolve=>setTimeout(resolve,3500))]).then(display);
         };
         updatePool();
@@ -464,9 +472,9 @@
     function suggestions(movieOnly,genres,limit,mode,count=12) {
         if (!pool||child()) return [];
         const list=[],prefs=preferences(),ids=prefs.started;
-        for(let i=0;i<4;i++){
-            if(mode==='binge' && !(i%2))continue;
-            if(movieOnly && i%2)continue;
+        for(let i=0;i<pool.rows.length;i++){
+            if(mode==='binge' && i!==TV_ROW)continue;
+            if(movieOnly && i===TV_ROW)continue;
             candidates(i,prefs).forEach(entry=>{
                 if(mode==='best' && entry.score<8)return;
                 if(genres && !entry.genres.some(g=>genres.includes(g)))return;
@@ -508,7 +516,7 @@
         const anchor=pool.rows[i].find(e=>e.id===card.id);
         if(!anchor)return Lampa.Noty.show('Каталог обновился. Обновите ряд');
         const prefs=preferences(),seen=new Set([card.id]),items=[];
-        [i,i^2].forEach(n=>candidates(n,prefs).forEach(e=>{
+        (i===TV_ROW?[i]:[i,1-i]).forEach(n=>candidates(n,prefs).forEach(e=>{
             if(seen.has(e.id))return;
             seen.add(e.id);
             const score=ranking.similar(e,anchor);
@@ -660,7 +668,7 @@
         const plugins=(Lampa.Plugins && Lampa.Plugins.get ? Lampa.Plugins.get() : []).filter(v=>v.status);
         const failures=window.__lmxFaults||[];
         const overlap=plugins.filter(v=>/\/(iskra(?:-lite|-ui|-catalog|-tools)?|lmx-(all|plus|ui|catalog|tools)|interface|proxymx|movie-card|cuboff|trash-filter|autoskip|fav-sort)\.js(?:[?#]|$)/i.test(v.url));
-        const stats=[{title:'Lampa '+Lampa.Manifest.app_version+' · ISKRA 1.4.1'},
+        const stats=[{title:'Lampa '+Lampa.Manifest.app_version+' · ISKRA 1.5.0'},
             {title:'Каталог 4K · '+(pool?pool.date:'нет данных')},
             {title:overlap.length>1?'Возможное дублирование модулей':'Повторных копий по имени не найдено',
                 subtitle:overlap.map(v=>v.url.split(/[?#]/)[0].split('/').pop().replace(/[^a-z.-]/gi,'')).join(', ')},
@@ -691,8 +699,8 @@
         }
         field('accent','Акцентный цвет','Рамка выбора и детали интерфейса','white',
             {white:'Белый',mint:'Мятный',ice:'Голубой',amber:'Янтарный',lilac:'Сиреневый',rose:'Коралловый'});
-        field('curated','Главная 4K','Четыре подборки. Изменения фильтров видны при обновлении главной',true);
-        field('score','Минимальная оценка TMDB','Только от 100 голосов IMDb','7',{'7':'7+','7.5':'7,5+','8':'8+','8.5':'8,5+','9':'9+'});
+        field('curated','Главная 4K','Три подборки. Изменения фильтров видны при обновлении главной',true);
+        field('score','Минимальная оценка TMDB','От 2 000 голосов IMDb','7',{'7':'7+','7.5':'7,5+','8':'8+','8.5':'8,5+','9':'9+'});
         field('series','Сериалы','Проверка по данным TMDB. При строгом отборе ряд может быть короче','all',{all:'Все',ended:'Только завершённые',complete:'Последний сезон вышел целиком'});
         act(component,'blocks','Исключения','Жанры, страны и скрытые названия',chooseBlocks);
         field('spoilers','Антиспойлер','Скрывать кадры и описания незавершённых серий',true);
@@ -1139,7 +1147,7 @@
     function releaseNews(){
         if(!pool || !on('news') || child() || !on('curated'))return;
         const in4k=new Set();
-        [0,2].forEach(i=>pool.rows[i].forEach(e=>{if(valid(e,i))in4k.add(e.id);}));
+        [0,1].forEach(i=>pool.rows[i].forEach(e=>{if(valid(e,i))in4k.add(e.id);}));
         const previous=Lampa.Storage.get(personal('watch4k'),null);
         const found=[],current={};
         favorites('book').concat(favorites('wath'),favorites('scheduled')).forEach(c=>{

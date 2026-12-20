@@ -62,7 +62,8 @@ async function run(browser,scenario){
         }
         if(scenario==='picks' && u.searchParams.get('append_to_response')?.startsWith('content_ratings,release_dates,images')){
             const tv=u.pathname.includes('/tv/')
-            const media=require('../docs/picks.json').rows[tv?1:0].find(c=>c.id===id)
+            const catalog=require('../docs/picks.json').rows
+            const media=(tv?catalog[2]:catalog[0].concat(catalog[1])).find(c=>c.id===id)
             const genres={act:'боевик',ani:'анимация',cmy:'комедия',crm:'криминал',doc:'документальный',drm:'драма',fml:'семейный',fnt:'фэнтези',hrr:'ужасы',hst:'история',msc:'музыка',rma:'мелодрама',scf:'фантастика',trl:'триллер',war:'военный',wsn:'вестерн'}
             return route.fulfill({json:media?{id,...(tv?{name:media.title,first_air_date:media.date,status:'Returning Series',number_of_seasons:3,episode_run_time:[45]}:{title:media.title,release_date:media.date}),
                 vote_average:media.score,runtime:media.minutes,genres:media.genres.map(k=>genres[k]).filter(Boolean).map(name=>({name})),images:{logos:[]}}:{}})
@@ -149,11 +150,20 @@ async function run(browser,scenario){
         return {name:l.querySelector('.items-line__title')?.textContent,more:l.querySelector('.items-line__more')?.textContent,
             ids:cards.map(c=>c.id),ok:cards.length>0&&cards.every(c=>{
                 const cutoff=new Date()
-                cutoff.setUTCFullYear(cutoff.getUTCFullYear()-3)
-                return c.lmx4k && c.vote_average>=7 && c.media_type===(i%2?'tv':'movie') &&
-                    (i<2 ? c.lmxRank>0 && c.lmxRank<=100 : (c.release_date||c.first_air_date)>=cutoff.toISOString().slice(0,10))
+                cutoff.setUTCFullYear(cutoff.getUTCFullYear()-5)
+                return c.lmx4k && c.lmxVotes>=2000 && c.vote_average>=7 && c.media_type===(i===2?'tv':'movie') &&
+                    (i===0 ? c.lmxRank>0 && c.lmxRank<=100 : (c.release_date||c.first_air_date)>=cutoff.toISOString().slice(0,10))
             })}
     }))
+    async function refreshFocused(index){
+        const prev=await rows()
+        await page.locator('.items-line').nth(index).locator('.items-line__more').first().evaluate(n=>n.dispatchEvent(new CustomEvent('hover:enter')))
+        await page.waitForTimeout(600)
+        const next=await rows()
+        assert.ok(next[index].ok && !next[index].ids.some(id=>prev[index].ids.includes(id)))
+        assert.ok(!next[0].ids.some(id=>next[1].ids.includes(id)))
+        assert.equal(await page.locator('.items-line').nth(index).locator('.card.focus').count(),1)
+    }
     const before=await rows()
     const detail=await page.evaluate(()=>{
         const menu=Lampa.SettingsApi.getParam('lmx')
@@ -193,10 +203,10 @@ async function run(browser,scenario){
     assert.match(await page.locator('.new-interface-info__timing').innerText(),/До \d\d:\d\d/)
     assert.match(await page.locator('.new-interface-info__details').innerText(),/TMDB/)
     assert.equal(await page.locator('iframe.lmx-preview').count(),0)
-    assert.equal(before.length,4)
+    assert.deepEqual(before.map(r=>r.name.trim()),['Фильмы месяца','Лучшие фильмы','Лучшие сериалы'])
     assert.ok(before.every(r=>r.ok))
     assert.ok(before.every(r=>/Обновить/.test(r.more)))
-    for(const i of [0,1]) assert.ok(!before[i].ids.some(id=>before[i+2].ids.includes(id)))
+    assert.ok(!before[0].ids.some(id=>before[1].ids.includes(id)))
     await page.evaluate(()=>document.querySelector('.items-line__more').dispatchEvent(new CustomEvent('hover:enter')))
     await page.waitForTimeout(620)
     const after=await rows()
@@ -225,7 +235,7 @@ async function run(browser,scenario){
         await select('Обновить всю главную')
         await page.waitForTimeout(1400)
         const fresh=await rows()
-        assert.ok(fresh.length===4 && fresh.every((r,i)=>r.ok&&r.ids.join()!==after[i].ids.join()))
+        assert.ok(fresh.length===3 && fresh.every((r,i)=>r.ok&&r.ids.join()!==after[i].ids.join()))
         const long=async()=>{
             await page.locator('.items-line .card.focus').first().evaluate(n=>n.dispatchEvent(new CustomEvent('hover:long')))
             await page.waitForTimeout(400)
@@ -270,6 +280,11 @@ async function run(browser,scenario){
     await page.keyboard.press('ArrowDown')
     await page.waitForTimeout(500)
     assert.equal(await page.locator('.items-line').nth(1).locator('.card.focus').count(),1)
+    await refreshFocused(1)
+    await page.keyboard.press('ArrowDown')
+    await page.waitForTimeout(500)
+    assert.equal(await page.locator('.items-line').nth(2).locator('.card.focus').count(),1)
+    await refreshFocused(2)
     assert.match(await page.locator('.new-interface-info__timing').innerText(),/Продолжается/)
     assert.doesNotMatch(await page.locator('.new-interface-info__timing').innerText(),/До \d\d:/)
     await page.keyboard.press('Enter')
@@ -288,7 +303,7 @@ async function run(browser,scenario){
     await page.keyboard.press('Escape')
     await page.waitForTimeout(700)
     assert.equal(await page.evaluate(()=>Lampa.Activity.active().component),'main')
-    assert.equal(await page.locator('.items-line').nth(1).locator('.card.focus').count(),1)
+    assert.equal(await page.locator('.items-line').nth(2).locator('.card.focus').count(),1)
     await page.evaluate(()=>Lampa.Controller.toggle('settings'))
     await page.waitForTimeout(350)
     await page.evaluate(()=>$('.settings-folder[data-component=lmx]').trigger('hover:enter'))
