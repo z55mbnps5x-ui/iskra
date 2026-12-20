@@ -668,7 +668,7 @@
         const plugins=(Lampa.Plugins && Lampa.Plugins.get ? Lampa.Plugins.get() : []).filter(v=>v.status);
         const failures=window.__lmxFaults||[];
         const overlap=plugins.filter(v=>/\/(iskra(?:-lite|-ui|-catalog|-tools)?|lmx-(all|plus|ui|catalog|tools)|interface|proxymx|movie-card|cuboff|trash-filter|autoskip|fav-sort)\.js(?:[?#]|$)/i.test(v.url));
-        const stats=[{title:'Lampa '+Lampa.Manifest.app_version+' · ISKRA 1.5.0'},
+        const stats=[{title:'Lampa '+Lampa.Manifest.app_version+' · ISKRA 1.5.1'},
             {title:'Каталог 4K · '+(pool?pool.date:'нет данных')},
             {title:overlap.length>1?'Возможное дублирование модулей':'Повторных копий по имени не найдено',
                 subtitle:overlap.map(v=>v.url.split(/[?#]/)[0].split('/').pop().replace(/[^a-z.-]/gi,'')).join(', ')},
@@ -728,6 +728,12 @@
         const style = document.createElement('style');
         style.id = 'lmx-home-style';
         style.textContent = `
+        .lmx-home .head .open--settings,
+        .lmx-home .head .open--profile,
+        .lmx-home .head .notice--icon,
+        .lmx-home .head .open--notice,
+        .lmx-home .head .open--notifications,
+        .lmx-home .head .head__time > :not(.head__time-now) {display:none!important}
         .lmx-home .new-interface .card.card--wide.focus .card__view {outline:none}
         .lmx-home .new-interface .card.card--wide.focus .card__view::after {border-color:var(--lmx-accent)}
         .lmx-home .new-interface .card.card--wide .card__vote {top:.5em; right:.5em;bottom:auto;z-index:3}
@@ -1218,26 +1224,50 @@
         });
     }
 
+    function updateHomeTitle(activity) {
+        if(activity && activity.component==='main' && Lampa.Head && Lampa.Head.title){
+            Lampa.Head.title('ISKRA');
+        }
+    }
+
+    function installMenu() {
+        if(!Lampa.Menu || !Lampa.Menu.addButton)return;
+        const add=(icon,title,action,className)=>{
+            const button=Lampa.Menu.addButton(icon,title,()=>{
+                if(Lampa.Controller.enabled().name==='menu')Lampa.Controller.toggle('content');
+                action();
+            });
+            return button.addClass(className);
+        };
+        calendarButton=add('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4M17 3v4M4 10h16M8 14h2M14 14h2M8 17h2"/></svg>','Календарь серий',calendar,'lmx-calendar');
+        calendarButton.toggleClass('hide',!on('calendar'));
+        if(!child()){
+            add('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M10 3l2.4 6.6L19 12l-6.6 2.4L10 21l-2.4-6.6L1 12l6.6-2.4zM19 1v6m-3-3h6"/></svg>','Выбрать на вечер',quickMenu,'lmx-evening');
+        }
+        if(Lampa.Notice && Lampa.Notice.open){
+            add('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>','Уведомления',()=>Lampa.Notice.open(),'lmx-menu-notice');
+        }
+        if(Lampa.Account && Lampa.Account.Profile && Lampa.Account.Profile.select){
+            add('<svg><use xlink:href="#sprite-person"></use></svg>','Профиль',()=>Lampa.Account.Profile.select(()=>Lampa.Controller.toggle('content')),'lmx-menu-profile');
+        }
+    }
+
     function start() {
         if (!Lampa.SettingsApi || !Lampa.Storage) return;
         settings();
         installHome();
         styles();
         applySettings();
-        if (Lampa.Head && Lampa.Head.addIcon && Lampa.Router) {
-            calendarButton = Lampa.Head.addIcon('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4M17 3v4M4 10h16M8 14h2M14 14h2M8 17h2"/></svg>',calendar);
-            calendarButton.addClass('lmx-calendar').attr('title','Календарь серий').attr('aria-label','Календарь серий');
-            applySettings();
-        }
-        if (Lampa.Head && Lampa.Head.addIcon && Lampa.Router && !child()) {
-            Lampa.Head.addIcon('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M10 3l2.4 6.6L19 12l-6.6 2.4L10 21l-2.4-6.6L1 12l6.6-2.4zM19 1v6m-3-3h6"/></svg>',quickMenu).addClass('lmx-evening').attr('title','Выбрать на вечер');
-        }
+        installMenu();
+        updateHomeTitle(Lampa.Activity.active());
         Lampa.Listener.follow('request_error',e=>{if(e.exception!=='abort')networkErrors++;});
         watchStats();
         protectEpisodes();
         if(Lampa.TimeTable)setTimeout(episodeNews,12000);
         Lampa.Listener.follow('activity',e=>{
-            if(e.type!=='start'||!e.object)return;
+            if(!e.object || !['start','archive'].includes(e.type))return;
+            updateHomeTitle(e.object);
+            if(e.type!=='start')return;
             document.body.classList.toggle('iskra-full',e.object.component==='full');
             if(e.object.component==='main')episodeNews();
         });

@@ -68,7 +68,7 @@ function controlPanel(modules, friday) {
         })
         lmxSection({component,name:'Модули'})
         Lampa.SettingsApi.addParam({
-            component:'lmx',param:{name:'lmx_version',type:'title'},field:{name:'ISKRA 1.5.0'}
+            component:'lmx',param:{name:'lmx_version',type:'title'},field:{name:'ISKRA 1.5.1'}
         })
         for(const section of ['player','advanced']){
         if(section==='player'&&!modules.track_remember)continue
@@ -92,7 +92,7 @@ function controlPanel(modules, friday) {
         }
         Lampa.SettingsApi.addParam({
             component: component, param: {name: 'lmx_note', type: 'title'},
-            field: {name: 'ISKRA 1.5.0 · Изменения вступят в силу после перезапуска Lampa'}
+            field: {name: 'ISKRA 1.5.1 · Изменения вступят в силу после перезапуска Lampa'}
         })
         Object.keys(modules).forEach(function (name) {
             if (name === 'proxymx') friday(component)
@@ -102,7 +102,7 @@ function controlPanel(modules, friday) {
                 param: {name: key, type: 'trigger', default: true},
                 field: {name: modules[name][0], description: (window.__lmxFaults.includes(name)?'Ошибка запуска. Выключите и включите модуль для повтора. ':'')+modules[name][1]},
                 onChange: function (value) {
-                    try {localStorage.removeItem('iskra_150_fail_'+name)}catch(e){}
+                    try {localStorage.removeItem('iskra_151_fail_'+name)}catch(e){}
                     Lampa.Storage.set(key, value === true || value === 'true' || value === 1)
                 }
             })
@@ -113,7 +113,7 @@ function controlPanel(modules, friday) {
 }
 
 function safeModule(name,boot) {
-    const key='iskra_150_fail_'+name
+    const key='iskra_151_fail_'+name
     let failures=0
     try { failures=Number(localStorage.getItem(key))||0 } catch(e){}
     if (failures>=2) {
@@ -186,7 +186,7 @@ function build(file, modules, panel = false) {
         if(lazy) chunks.push('});')
     }
     chunks.push('})();\n')
-    const result = '// ISKRA — Lampa Plugin 1.5.0\n'+require('terser').minify_sync(chunks.join('\n'),{
+    const result = '// ISKRA — Lampa Plugin 1.5.1\n'+require('terser').minify_sync(chunks.join('\n'),{
         compress:false,mangle:true,format:{comments:/^!/}
     }).code+'\n'
     new vm.Script(result, {filename: file})
